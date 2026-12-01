@@ -97,9 +97,8 @@ if [ -s "$GITHUB_WORKSPACE/$ENV_REPO" ] && [ -n "$ENV_REPO" ]; then
 fi
 
 # Bypass all the 'BITOPS_' ENV vars to docker
-BITOPS_EXTRA_ENV_VARS_ARGS=()
 for i in $(env | grep BITOPS_); do
-  BITOPS_EXTRA_ENV_VARS_ARGS+=(-e "${i}")
+  BITOPS_EXTRA_ENV_VARS="${BITOPS_EXTRA_ENV_VARS} -e ${i}"
 done
 
 if [[ $(alpha_only "$BITOPS_CODE_ONLY") == "true" ]]; then
@@ -113,6 +112,8 @@ fi
 
 echo "::group::BitOps Excecution"  
 echo "Running BitOps for env: $BITOPS_ENVIRONMENT"
+# BITOPS_EXTRA_ENV_VARS is intentionally unquoted: it is a whitespace-separated list of docker args (as upstream).
+# shellcheck disable=SC2086
 docker run --rm --name bitops \
 -e AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID}" \
 -e AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY}" \
@@ -124,9 +125,9 @@ docker run --rm --name bitops \
 -e TF_STATE_BUCKET_DESTROY="${TF_STATE_BUCKET_DESTROY}" \
 -e DEFAULT_FOLDER_NAME="_default" \
 "${BITOPS_EXTRA_ENV_VARS_FILE_ARGS[@]}" \
-"${BITOPS_EXTRA_ENV_VARS_ARGS[@]}" \
--v "$(echo "$GITHUB_ACTION_PATH")/operations":/opt/bitops_deployment \
-bitovi/bitops:2.6.0
+${BITOPS_EXTRA_ENV_VARS} \
+-v "${GITHUB_ACTION_PATH}/operations:/opt/bitops_deployment" \
+bitovi/bitops:2.6.0@sha256:700e46b45d69a0a7cd94f9f5a5297913ffae2ee1fe4c64099bc45b06e7e470ab
 BITOPS_RESULT=$?
 echo "::endgroup::"
 
