@@ -4,87 +4,251 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **bitovi--github-actions-commons/v2.0.9** was hardened automatically. 2 finding(s) were identified and resolved across 3 iteration(s).
+Action **bitovi--github-actions-commons/v2.0.9** was hardened automatically. 7 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-Two `uses:` references in action.yaml use mutable tag refs (@v4) instead of pinned 40-character SHA commit digests. An attacker who compromises the upstream action repository could push a malicious commit under the same tag and have it execute in all workflows using this action.
-
-Failing references:
-- `uses: actions/checkout@v4` (line ~1467)
-- `uses: actions/upload-artifact@v4` (line ~1490)
-
-These should be pinned to their full SHA digests, e.g.:
-  `uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4`
-  `uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4`
+Two composite action steps in action.yaml use a version tag instead of a full 40-character commit SHA: 'uses: actions/checkout@v4' (step 'Checkout if required') and 'uses: actions/upload-artifact@v4' (step 'Archive production artifacts'). Pin both to commit SHAs. Line numbers are approximate.
 
 Locations:
 
-- `action.yaml:1467`
-- `action.yaml:1490`
+- `action.yaml:1040`
+- `action.yaml:1640`
 
 ### script-injection (severity: high)
 
-Sub-rule (b): The env var `GITHUB_ACTION_PATH` is sourced from `${{ github.action_path }}` (a `github.*` context value) in the `env:` block of two composite action steps, then used **unquoted** in the `run:` shell commands. An unquoted shell expansion allows the shell to parse metacharacters out of the value.
-
-Affected steps and offending lines:
-
-1. "Deploy with BitOps" step — run block:
-   ```
-   $GITHUB_ACTION_PATH/operations/_scripts/deploy/deploy.sh
-   $GITHUB_ACTION_PATH/operations/_scripts/deploy/export_vars.sh
-   ```
-
-2. "Generate Summary Output" step — run block:
-   ```
-   $GITHUB_ACTION_PATH/operations/_scripts/deploy/summary.sh
-   ```
-
-Fix: quote the variable in all uses, e.g. `"$GITHUB_ACTION_PATH"/operations/_scripts/deploy/deploy.sh`
+Rule (b): the 'Deploy with BitOps' step sets GITHUB_ACTION_PATH from ${{ github.action_path }} in env, then expands it unquoted in its run: block: '$GITHUB_ACTION_PATH/operations/_scripts/deploy/deploy.sh' and '$GITHUB_ACTION_PATH/operations/_scripts/deploy/export_vars.sh'. Double-quote both: "$GITHUB_ACTION_PATH/operations/...". Line number is approximate.
 
 Locations:
 
-- `action.yaml:1471`
-- `action.yaml:1487`
+- `action.yaml:1595`
+
+### script-injection (severity: high)
+
+Rule (b): the 'Generate Summary Output' step runs 'run: $GITHUB_ACTION_PATH/operations/_scripts/deploy/summary.sh'. GITHUB_ACTION_PATH comes from github.action_path and is expanded without quotes. Quote it: "$GITHUB_ACTION_PATH/operations/_scripts/deploy/summary.sh". Line number is approximate.
+
+Locations:
+
+- `action.yaml:1635`
+
+### github-env-injection (severity: high)
+
+The deploy step runs operations/_scripts/deploy/export_vars.sh, which appends the whole bo-out.env file to $GITHUB_OUTPUT with no newline sanitization and no random delimiter: 'cat $BO_OUT >> $GITHUB_OUTPUT'. bo-out.env is built from 'terraform output' (generate-outputs.sh), and those values come from workflow-controlled action inputs such as resource identifiers, domains and tags. A value containing a newline could add extra outputs or overwrite existing ones. Each value should go through printf '%s' ... | tr -d '\n\r' before it is written, or be written between random heredoc delimiters. The unquoted $BO_OUT and $GITHUB_OUTPUT should also be quoted.
+
+Locations:
+
+- `operations/_scripts/deploy/export_vars.sh:10`
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yaml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yaml b/action.yaml
+index 926b2be..950e0da 100644
+--- a/action.yaml
++++ b/action.yaml
+@@ -40,7 +40,7 @@ inputs:
+   tf_state_bucket_destroy:
+     description: 'Force purge and deletion of S3 bucket defined. Any file contained there will be destroyed. `tf_stack_destroy` must also be `true`'
+     required: false
+-  tf_state_bucket_provider: 
++  tf_state_bucket_provider:
+     description: 'Bucket provider for tfstate storage.'
+     required: false
+     default: 'aws'
+@@ -56,7 +56,6 @@ inputs:
+   ansible_start_docker_timeout:
+     description: 'Ammount of time in seconds it takes Ansible to mark as failed the startup of docker. Defaults to `300`'
+     required: false
+-
+   # GitHub Deployment repo inputs
+   gh_deployment_input_terraform:
+     description: 'Folder to store Terraform files to be included during Terraform execution.'
+@@ -74,10 +73,9 @@ inputs:
+   gh_deployment_action_input_ansible_extra_vars_file:
+     description: 'Relative path to file from project root to Ansible vars file to be applied into the Action Ansible execution. '
+     required: false
+-  gh_deployment_input_helm_charts: 
++  gh_deployment_input_helm_charts:
+     description: 'Relative path to the folder from project containing Helm charts to be installed. Could be uncompressed or compressed (.tgz) files.'
+     required: false
+-
+   # GitHub Action repo inputs
+   gh_action_repo:
+     description: 'URL of calling repo'
+@@ -95,7 +93,6 @@ inputs:
+   gh_action_input_helm_charts:
+     description: 'Relative path to the folder from action containing Helm charts to be installed. Could be uncompressed or compressed (.tgz) files.'
+     required: false
+-
+   # AWS Specific
+   aws_access_key_id:
+     description: 'AWS access key ID'
+@@ -116,7 +113,6 @@ inputs:
+   aws_additional_tags:
+     description: 'A JSON object of additional tags that will be included on created resources. Example: `{"key1": "value1", "key2": "value2"}`'
+     required: false
+-
+   # ENV files
+   env_aws_secret:
+     description: 'Secret name to pull env variables from AWS Secret Manager, could be a comma separated list, read in order. Expected JSON content.'
+@@ -130,7 +126,6 @@ inputs:
+   env_ghv:
+     description: '`.env` file to be used with the app from Github variables'
+     required: false
+-
+   # EC2 Instance
+   aws_ec2_instance_create:
+     description: 'Define if an EC2 instance should be created'
+@@ -150,7 +145,7 @@ inputs:
+   aws_ec2_iam_instance_profile:
+     description: 'The AWS IAM instance profile to use for the EC2 instance'
+     required: false
+-  aws_ec2_instance_type: 
++  aws_ec2_instance_type:
+     description: 'The AWS Instance type'
+     required: false
+   aws_ec2_instance_root_vol_size:
+@@ -180,7 +175,6 @@ inputs:
+   aws_ec2_additional_tags:
+     description: 'A JSON object of additional tags that will be included on created resources. Example: `{"key1": "value1", "key2": "value2"}`'
+     required: false
+-
+   # AWS VPC Inputs
+   aws_vpc_create:
+     description: 'Define if a VPC should be created'
+@@ -218,7 +212,6 @@ inputs:
+   aws_vpc_additional_tags:
+     description: 'A JSON object of additional tags that will be included on created resources. Example: `{"key1": "value1", "key2": "value2"}`'
+     required: false
+-
+   # AWS Route53 Domains abd Certificates
+   aws_r53_enable:
+     description: 'Enables the usage of Route53 to manage DNS records.'
+@@ -241,19 +234,18 @@ inputs:
+   aws_r53_create_root_cert:
+     description: 'Generates and manage the root cert for the application'
+     required: false
+-  aws_r53_create_sub_cert: 
++  aws_r53_create_sub_cert:
+     description: 'Generates and manage the sub-domain certificate for the application'
+     required: false
+   aws_r53_additional_tags:
+     description: 'A JSON object of additional tags that will be included on created resources. Example: `{"key1": "value1", "key2": "value2"}`'
+     required: false
+-
+   # AWS ELB
+   aws_elb_create:
+     description: 'Create a load balancer and map ports to the EC2 instance.'
+     required: false
+   aws_elb_security_group_name:
+-    description:  'The name of the ELB s
+... (truncated)
+```
+
+Locations:
+
+- `action.yaml`
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed operations/_scripts/deploy/deploy.sh without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/operations/_scripts/deploy/deploy.sh b/operations/_scripts/deploy/deploy.sh
+index 651dfe1..0a0b8ca 100755
+--- a/operations/_scripts/deploy/deploy.sh
++++ b/operations/_scripts/deploy/deploy.sh
+@@ -60,10 +60,11 @@ fi
+ /bin/bash $GITHUB_ACTION_PATH/operations/_scripts/generate/generate_bitops_incoming.sh
+ 
+ # Generate bitops incoming repos config
++BITOPS_EXTRA_ENV_VARS_FILE_ARGS=()
+ if [ -n "$GH_ACTION_REPO" ] && [ -n "$BITOPS_EXTRA_ENV_VARS_FILE" ]; then
+-  if [ -s $GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE ]; then
+-    cat $GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE
+-    BITOPS_EXTRA_ENV_VARS_FILE="--env-file $GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE"
++  if [ -s "$GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE" ]; then
++    cat "$GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE"
++    BITOPS_EXTRA_ENV_VARS_FILE_ARGS=(--env-file "$GH_ACTION_REPO/$BITOPS_EXTRA_ENV_VARS_FILE")
+   else
+     echo "File $BITOPS_EXTRA_ENV_VARS_FILE missing or empty"
+   fi
+@@ -96,9 +97,10 @@ if [ -s "$GITHUB_WORKSPACE/$ENV_REPO" ] && [ -n "$ENV_REPO" ]; then
+ fi
+ 
+ # Bypass all the 'BITOPS_' ENV vars to docker
+-for i in $(env | grep BITOPS_); do
+-  BITOPS_EXTRA_ENV_VARS="${BITOPS_EXTRA_ENV_VARS} -e ${i}"
+-done
++BITOPS_EXTRA_ENV_VARS_ARGS=()
++while IFS= read -r i; do
++  BITOPS_EXTRA_ENV_VARS_ARGS+=(-e "$i")
++done < <(env | grep BITOPS_)
+ 
+ if [[ $(alpha_only "$BITOPS_CODE_ONLY") == "true" ]]; then
+    exit 0
+@@ -121,9 +123,9 @@ docker run --rm --name bitops \
+ -e TF_STATE_BUCKET="${TF_STATE_BUCKET}" \
+ -e TF_STATE_BUCKET_DESTROY="${TF_STATE_BUCKET_DESTROY}" \
+ -e DEFAULT_FOLDER_NAME="_default" \
+-${BITOPS_EXTRA_ENV_VARS_FILE} \
+-${BITOPS_EXTRA_ENV_VARS} \
+--v $(echo $GITHUB_ACTION_PATH)/operations:/opt/bitops_deployment \
++"${BITOPS_EXTRA_ENV_VARS_FILE_ARGS[@]}" \
++"${BITOPS_EXTRA_ENV_VARS_ARGS[@]}" \
++-v "${GITHUB_ACTION_PATH}/operations:/opt/bitops_deployment" \
+ bitovi/bitops:2.6.0
+ BITOPS_RESULT=$?
+ echo "::endgroup::"
+
+```
+
+Locations:
+
+- `operations/_scripts/deploy/deploy.sh`
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed operations/_scripts/deploy/export_vars.sh without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/operations/_scripts/deploy/export_vars.sh b/operations/_scripts/deploy/export_vars.sh
+index d867476..a39a0df 100755
+--- a/operations/_scripts/deploy/export_vars.sh
++++ b/operations/_scripts/deploy/export_vars.sh
+@@ -7,7 +7,10 @@ if [[ "$TF_STACK_DESTROY" != "true" ]]; then
+   echo "Check for $BO_OUT"
+   if [ -s $BO_OUT ]; then
+     echo "Outputting bo-out.env to GITHUB_OUTPUT"
+-    cat $BO_OUT >> $GITHUB_OUTPUT
++    while IFS= read -r line || [ -n "$line" ]; do
++      safe=$(printf '%s' "$line" | tr -d '\n\r')
++      printf '%s\n' "$safe" >> "$GITHUB_OUTPUT"
++    done < "$BO_OUT"
+   else
+     echo "BO_OUT is not a file or it's empty"
+   fi
+
+```
+
+Locations:
+
+- `operations/_scripts/deploy/export_vars.sh`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection
+**Fixes applied:** unpinned-uses, script-injection, github-env-injection, prior-fix
 
 **Notes:**
 
-Fixed two unpinned action references: actions/checkout@v4 → @11d5960a326750d5838078e36cf38b85af677262 and actions/upload-artifact@v4 → @ea165f8d65b6e75b540449e92b4886f43607fa02. Fixed three unquoted $GITHUB_ACTION_PATH usages in run blocks (deploy.sh, export_vars.sh, summary.sh) by quoting them as "$GITHUB_ACTION_PATH"/... to prevent shell metacharacter interpretation.
-
-### Iteration 2
-
-**Fixes applied:** invalid-yaml
-
-**Notes:**
-
-Fixed YAML parse error at line 1759 in hardened/action/action.yaml. The line `run: "$GITHUB_ACTION_PATH"/operations/_scripts/deploy/summary.sh` was causing a YAML parsing failure because YAML interpreted the double-quoted `"$GITHUB_ACTION_PATH"` as a complete scalar and rejected the trailing path. Converted to a block scalar (`run: |`) with the command indented on the next line, which makes the entire command a literal string and resolves the parse error.
-
-### Iteration 3
-
-**Fixes applied:** github-env-injection, script-injection
-
-**Notes:**
-
-Fixed two security findings:
-
-1. export_vars.sh (github-env-injection): Replaced `cat $BO_OUT >> $GITHUB_OUTPUT` with a sanitizing while loop that reads each line, strips newlines/carriage returns via `tr -d '\n\r'`, then writes the safe value to GITHUB_OUTPUT. This prevents terraform output values (which can be influenced by attacker-controlled inputs) from injecting arbitrary key=value pairs into GITHUB_OUTPUT via embedded newlines.
-
-2. deploy.sh (script-injection, 3 locations):
-   - BITOPS_EXTRA_ENV_VARS_FILE: Converted from unquoted string expansion to a bash array `BITOPS_EXTRA_ENV_VARS_FILE_ARGS=(--env-file "$path")`, safely expanded as `"${BITOPS_EXTRA_ENV_VARS_FILE_ARGS[@]}"` in docker run.
-   - BITOPS_EXTRA_ENV_VARS: Converted from unquoted string expansion to a bash array `BITOPS_EXTRA_ENV_VARS_ARGS` built with `+=(-e "$i")` in a while loop, safely expanded as `"${BITOPS_EXTRA_ENV_VARS_ARGS[@]}"` in docker run.
-   - GITHUB_ACTION_PATH: Removed the unnecessary `$(echo $GITHUB_ACTION_PATH)` command substitution and replaced with properly quoted `"${GITHUB_ACTION_PATH}/operations:/opt/bitops_deployment"`.
+Pinned actions/checkout@v4 to 11d5960a326750d5838078e36cf38b85af677262 and actions/upload-artifact@v4 to ea165f8d65b6e75b540449e92b4886f43607fa02, with the tag kept as a comment. Added double quotes around the $GITHUB_ACTION_PATH script calls in the 'Deploy with BitOps' and 'Generate Summary Output' steps. The summary step's run: value is now a single-quoted YAML string so the shell receives the quoted path. export_vars.sh now quotes $BO_OUT and $GITHUB_OUTPUT. It reads bo-out.env one line at a time, strips CR/LF, skips empty lines and writes only plain key=value lines, so 'name<<DELIM' heredoc injection can't get through. Re-applied the earlier deploy.sh fix: the --env-file option and the BITOPS_* variables passed to docker are now built as bash arrays from quoted values, and the -v volume path is quoted. The earlier action.yaml patch was mostly whitespace cleanup; its security changes were the SHA pinning and quoting, which are now in place again. I didn't run anything to test these changes.
 
